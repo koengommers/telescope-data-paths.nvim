@@ -79,6 +79,8 @@ local function collect_paths(bufnr, parser)
 end
 
 local open_picker = function(opts)
+  opts = opts or {}
+
   local bufnr = vim.api.nvim_get_current_buf()
 
   local filetype = vim.bo[bufnr].filetype
