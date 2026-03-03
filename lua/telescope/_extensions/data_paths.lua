@@ -6,16 +6,79 @@ local pickers = require("telescope.pickers")
 local supported_filetypes = {
   json = true,
   yaml = true,
+  javascript = true,
+  javascriptreact = true,
+  typescript = true,
+  typescriptreact = true,
 }
 
 local function is_supported(filetype)
   return supported_filetypes[filetype] ~= nil
 end
 
-local function collect_paths(bufnr, parser)
+local get_start_node = function(bufnr, parser)
+  local filetype = vim.bo[bufnr].filetype
   local tree = parser:parse()[1]
   local root = tree:root()
 
+  local function climb_object(node)
+    while node and node:type() ~= "object" do
+      node = node:parent()
+    end
+    if not node then
+      return nil
+    end
+
+    local parent = node:parent()
+    while parent and parent:type() == "object" do
+      node = parent
+      parent = parent:parent()
+    end
+    return node
+  end
+
+  -- root for json and yaml
+  if filetype == "json" or filetype == "yaml" then
+    return root
+  end
+
+  -- find object under cursor
+  local cursor_row, cursor_col = unpack(vim.api.nvim_win_get_cursor(0))
+  local cursor_node = root:named_descendant_for_range(cursor_row, cursor_col, cursor_row, cursor_col)
+  local object_node = climb_object(cursor_node)
+  if object_node then
+    return object_node
+  end
+
+  -- else find next object
+  local next_object_node = nil
+  local language = vim.treesitter.language.get_lang(filetype)
+  if language == nil then
+    vim.notify("Language not found", vim.log.levels.WARN)
+    return nil
+  end
+  local query = vim.treesitter.query.parse(language, "(object) @object")
+  for _, match in query:iter_matches(root, bufnr, 0, -1) do
+    for _, nodes in pairs(match) do
+      for _, node in ipairs(nodes) do
+        local start_row, start_col = node:range()
+        if start_row > cursor_row or (start_row == cursor_row and start_col > cursor_col) then
+          next_object_node = node
+          break
+        end
+      end
+      if next_object_node then
+        break
+      end
+    end
+    if next_object_node then
+      break
+    end
+  end
+  return next_object_node
+end
+
+local function collect_paths(bufnr, parser)
   local results = {}
 
   local function walk(node, prefix)
@@ -74,7 +137,12 @@ local function collect_paths(bufnr, parser)
     end
   end
 
-  walk(root, "")
+  local start_node = get_start_node(bufnr, parser)
+  if not start_node then
+    vim.notify("No object found", vim.log.levels.WARN)
+    return nil
+  end
+  walk(start_node, "")
   return results
 end
 
@@ -89,13 +157,18 @@ local open_picker = function(opts)
     return {}
   end
 
-  local parser = vim.treesitter.get_parser(bufnr, filetype, { error = false })
+  local language = vim.treesitter.language.get_lang(filetype)
+  local parser = vim.treesitter.get_parser(bufnr, language, { error = false })
   if not parser then
-    vim.notify("Parser not found, run :TSInstall " .. filetype, vim.log.levels.WARN)
+    vim.notify("Parser not found, run :TSInstall " .. language, vim.log.levels.WARN)
     return {}
   end
 
   local paths = collect_paths(bufnr, parser)
+
+  if paths == nil then
+    return
+  end
 
   pickers
     .new(opts, {
