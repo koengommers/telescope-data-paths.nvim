@@ -6,6 +6,7 @@ local pickers = require("telescope.pickers")
 local supported_filetypes = {
   json = true,
   yaml = true,
+  helm = true,
 }
 
 local function is_supported(filetype)
